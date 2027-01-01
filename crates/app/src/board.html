@@ -2781,7 +2781,7 @@ function renderBanner(){
   const b = S.banner;
   const cls = b.kind === 'warn' ? 'warn' : b.kind === 'info' ? 'info' : 'error';
   el.hidden = false;
-  el.innerHTML = `<div class="banner ${cls}" role="alert"><span class="bico"></span><span class="bmsg">${esc(b.text)}${b.kind === 'warn' && /not in the current inventory/i.test(b.text) ? '<button type="button" class="btn small banner-fix" data-act="fix-stale-disabled">Autofix</button>' : ''}<button type="button" class="bclose" data-act="banner-dismiss" aria-label="Dismiss message">${ICON_CLOSE}</button></div>`;
+  el.innerHTML = `<div class="banner ${cls}" role="alert"><span class="bico"></span><span class="bmsg">${esc(b.text)}</span>${b.kind === 'warn' && /not in the current inventory/i.test(b.text) ? '<button type="button" class="btn small banner-fix" data-act="fix-stale-disabled">Autofix</button>' : ''}${S.lastUndo ? '<button type="button" class="btn small banner-fix" data-act="undo-last-change">Undo</button>' : ''}<button type="button" class="bclose" data-act="banner-dismiss" aria-label="Dismiss message">${ICON_CLOSE}</button></div>`;
 }
 function toast(msg){
   const el = document.getElementById('toast');
@@ -5918,7 +5918,7 @@ function renderChanges(){
           `<span>${esc(x.label || x.key)}</span><span class="pill neutral">${esc(scope)}</span>`,
           `<code>${esc(x.key)}</code>${x.group ? ' · ' + esc(x.group) : ''}${x.about ? ' · ' + esc(x.about) : ''}`,
           esc(val), 'Reset override',
-          `data-rkind="setting" data-key="${esc(x.key || '')}" data-agent="${esc(x.agent || '')}"`
+          `data-rkind="setting" data-key="${esc(x.key || '')}" data-agent="${esc(x.agent || '')}" data-prev="${esc(val)}"`
         );
       }).join('')}
     </section>`});
@@ -6021,6 +6021,20 @@ async function applyStaleFix(){
     S.fixBusy = false;
   }
 }
+async function undoLastChange(){
+  const u = S.lastUndo;
+  if(!u || S.changesBusy) return;
+  S.lastUndo = null;
+  try {
+    const cur = await api('/api/changes?profile=' + encodeURIComponent(S.profile));
+    await api('/api/settings/set', {method:'POST', body:{profile:S.profile, revision:cur.revision, agent:u.agent || null, key:u.key, raw:u.raw, remove:false}});
+    S.settings = null; S.changes = null;
+    S.banner = null; renderBanner();
+    toast(`Restored ${u.key} · applied`);
+    if(S.view === 'changes') await loadChanges(); else if(S.view === 'settings') await loadSettings();
+    await loadBoard({quiet:true});
+  } catch(err) { handleMutationError(err); await refreshAfterChange(); }
+}
 async function revertChange(el){
   if(!S.changes || S.changesBusy) return;
   const kind = el.dataset.rkind || '';
@@ -6037,8 +6051,10 @@ async function revertChange(el){
       S.inv = null;
       message = `${d.id} re-enabled · applied ${res.applied || 'ok'}`;
     } else if(kind === 'setting'){
+      const prev = el.dataset.prev || '';
       res = await api('/api/settings/set', {method:'POST', body:{profile, revision, agent:d.agent || null, key:d.key, remove:true}});
       S.settings = null;
+      if(prev){ S.lastUndo = {kind:'setting', profile, agent:d.agent || '', key:d.key, raw:prev}; }
       message = `${d.key} reset · applied ${res.applied || 'ok'}`;
     } else if(kind === 'policy'){
       res = await api('/api/permissions', {method:'POST', body:{op:'delete', profile, revision, rule:{action:d.action, resource:d.resource}}});
@@ -6900,6 +6916,7 @@ document.addEventListener('click', e => {
   else if(act === 'changes-filter'){ S.changesFilter = el.dataset.filter || 'all'; renderContent(); }
   else if(act === 'change-revert') revertChange(el);
   else if(act === 'changes-autofix' || act === 'fix-stale-disabled') applyStaleFix();
+  else if(act === 'undo-last-change') undoLastChange();
   else if(act === 'breakdown-tab'){ S.breakdown = el.dataset.tab || 'tools'; renderContent(); }
   else if(act === 'overlay-retry'){ S.overlay = null; loadOverlay(); }
   else if(act === 'overlay-install-open'){ openModal({kind:'overlay-install', error:'', busy:false}); updateOverlayFormKind(); const k = document.getElementById('ovKind'); if(k) k.focus(); }
