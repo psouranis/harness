@@ -2563,6 +2563,12 @@ svg text{font-family:var(--font-mono)}
   .top-menu{width:min(324px,calc(100vw - 24px))}
 }
 
+.pending-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:12px 24px;border-bottom:1px solid var(--line-soft);background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
+.pending-bar b{font-family:var(--font-serif);font-size:15px;color:var(--text);display:block}
+.pending-bar span{font-family:var(--font-serif);font-size:12.5px;color:var(--muted)}
+.pending-actions{display:flex;gap:8px;flex:none}
+.setting-row.pending-row{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.pending-val{color:var(--text)}
 /* WIND_BLOWN_CSS_END */
 </style>
 </head>
@@ -2653,7 +2659,7 @@ const S = {
   perm:null, permLoading:false, permError:null,
   ruleForm:null, deleteKey:null, deletingKey:null,
   folder:'', inv:null, invKind:'agents', invSelected:null, invLoading:false, invError:null,
-  settings:null, settingsAgent:'', settingsTab:'profile', settingsLoading:false, settingsError:null,
+  settings:null, settingsAgent:'', settingsTab:'profile', pendingSettings:{}, settingsLoading:false, settingsError:null,
   logLimits:null, logLimitsError:null, logLimitsSaving:false,
   overlay:null, overlayLoading:false, overlayError:null, overlayKind:'',
   usage:null, usageScope:'profile', usageLoading:false, usageError:null,
@@ -3245,7 +3251,7 @@ function selectProfile(id){
   S.callFilter = 'all'; S.callQuery = ''; S.callPage = 0; S.expandedCall = null; S.callMode = 'functions'; S.breakdown = 'tools';
   S.sessions = null; S.sessionsLoading = false; S.sessionsError = null; S.log = null; S.logId = null; S.logLoading = false; S.logError = null;
   S.inv = null; S.invKind = 'agents'; S.invSelected = null; S.invError = null; S.invLoading = false;
-  S.settings = null; S.settingsAgent = ''; S.settingsError = null; S.settingsLoading = false;
+  S.settings = null; S.settingsAgent = ''; S.pendingSettings = {}; S.settingsError = null; S.settingsLoading = false;
   S.overlay = null; S.overlayError = null; S.overlayLoading = false; S.overlayKind = '';
   S.usage = null; S.usageError = null; S.usageLoading = false; S.usageScope = 'profile'; S.trimChecked = {}; S.trim = null; S.trimError = null; S.trimLoading = false; S.trimFilter = 'all'; S.trimQuery = '';
   S.changes = null; S.changesLoading = false; S.changesError = null; S.changesBusy = null; S.changesFilter = 'all';
@@ -5517,7 +5523,21 @@ function renderAssets(){
 
 /* ---------- settings view ---------- */
 function renderSettingRow(row){
-  let value;
+  const agent = (S.settings && S.settings.agent) || '';
+  const pending = (S.pendingSettings || {})[pendingKey(agent, row.key)];
+  let value, acts = [];
+  const blocked = row.own_hidden || (!row.own_set && row.inherited_hidden);
+  if(pending){
+    value = pending.op === 'remove'
+      ? '<b class="pending-val">will be reset to default</b><span class="origin">pending</span>'
+      : `<b class="sval-clamp pending-val" title="${esc(pending.raw)}">${esc(pending.raw)}</b><span class="origin">pending</span>`;
+    acts.push(`<button type="button" class="btn small ghost" data-act="setting-unstage" data-key="${esc(row.key)}">Undo</button>`);
+    return `<div class="setting-row pending-row">
+      <div class="skey">${esc(row.label || row.key)} <span class="sn-tag">unsaved</span><small>${esc(row.key)}${row.about ? ' · ' + esc(row.about) : ''}</small></div>
+      <div class="sval">${value}</div>
+      <div class="sact">${acts.join('')}</div>
+    </div>`;
+  }
   if(row.own_set){
     const raw = row.own_hidden ? '[hidden secret]' : displayValue(row.own);
     value = row.own_hidden ? '<b>[hidden secret]</b>' : `<b class="sval-clamp" title="${esc(raw)}">${esc(raw)}</b>`;
@@ -5527,8 +5547,6 @@ function renderSettingRow(row){
   } else {
     value = '<span class="faint">not set</span>';
   }
-  const blocked = row.own_hidden || (!row.own_set && row.inherited_hidden);
-  const acts = [];
   if((row.kind === 'bool' || row.kind === 'choice') && !blocked){
     acts.push(`<button type="button" class="btn small" data-act="setting-cycle" data-key="${esc(row.key)}">Cycle</button>`);
   } else if(row.kind === 'free' && !blocked){
@@ -5843,6 +5861,7 @@ function renderSettings(){
       <button type="button" class="btn small primary" data-act="setting-add">Add setting</button>
     </header>
     ${profileStripHTML(curH)}
+    ${pendingCount() ? `<div class="pending-bar"><div><b>${pendingCount()} unsaved change${pendingCount() === 1 ? '' : 's'}</b><span>Nothing is written to ${esc(S.profile)} until you save. </span></div><div class="pending-actions"><button type="button" class="btn small" data-act="settings-discard" ${S.settingsSaving ? 'disabled' : ''}>Discard</button><button type="button" class="btn small primary" data-act="settings-save" ${S.settingsSaving ? 'disabled' : ''}>${S.settingsSaving ? 'Saving…' : 'Save changes'}</button></div></div>` : ''}
     <div class="sm-toolbar">
       <input class="search" id="settingsSearch" type="search" placeholder="Filter by key, label or description…" aria-label="Filter settings" value="${esc(S.settingsQuery || '')}" autocomplete="off">
       <button type="button" class="btn small ghost" id="settingsClear" data-act="settings-clear" ${p.setQ ? '' : 'hidden'}>Clear</button>
@@ -6432,16 +6451,10 @@ async function runPromptAction(m, value){
       return;
     }
     if(m.action === 'setting-raw'){
-      const res = await api('/api/settings/set', {method:'POST', body:{
-        profile:S.profile, revision:S.settings.revision, agent:m.payload.agent || null,
-        key:m.payload.key, raw:value, remove:false
-      }});
+      stageSetting(m.payload.agent || '', m.payload.key, {op:'set', raw:value});
       closeModal();
-      if(S.settings) S.settings.revision = res.revision;
-      toast(`Setting saved · applied ${res.applied}`);
-      if(Array.isArray(res.warnings) && res.warnings.length) showBanner('warn', res.warnings.join(' '));
-      await loadBoard({quiet:true});
-      await loadSettings({quiet:true});
+      toast('Staged — press Save changes to apply');
+      renderContent();
       return;
     }
     throw new Error('Unknown action');
@@ -6526,21 +6539,11 @@ async function modalSubmit(){
     const key = keyInp ? keyInp.value.trim() : '';
     const raw = rawInp ? rawInp.value : '';
     if(!key){ modalFail('Enter a setting name.'); return; }
-    m.busy = true; S.modalBusy = true; m.error = '';
-    renderModal();
-    try {
-      const res = await api('/api/settings/set', {method:'POST', body:{
-        profile:S.profile, revision:S.settings.revision, agent:m.agent || null, key, raw, remove:false
-      }});
-      closeModal();
-      if(S.settings) S.settings.revision = res.revision;
-      toast(`Setting added · applied ${res.applied}`);
-      if(Array.isArray(res.warnings) && res.warnings.length) showBanner('warn', res.warnings.join(' '));
-      await loadBoard({quiet:true});
-      await loadSettings({quiet:true});
-    } catch(err) {
-      handleMutationError(err);
-    }
+    stageSetting(m.agent || '', key, {op:'set', raw});
+    closeModal();
+    toast('Staged — press Save changes to apply');
+    renderContent();
+    return;
   }
 }
 async function runConfirm(){
@@ -6652,6 +6655,47 @@ function openAgentSettings(agent){
   S.view = 'settings'; S.settingsAgent = agent; S.settingsQuery = ''; S.settings = null; S.settingsError = null;
   renderApp(); loadSettings();
 }
+function pendingKey(agent, key){ return (agent || '') + '|' + key; }
+function pendingCount(){ return Object.keys(S.pendingSettings || {}).length; }
+function stageSetting(agent, key, entry){
+  S.pendingSettings = S.pendingSettings || {};
+  S.pendingSettings[pendingKey(agent, key)] = Object.assign({agent: agent || '', key}, entry);
+}
+function unstageSetting(agent, key){
+  if(S.pendingSettings) delete S.pendingSettings[pendingKey(agent, key)];
+}
+async function savePendingSettings(){
+  const items = Object.values(S.pendingSettings || {});
+  if(!items.length || !S.settings || S.settingsSaving) return;
+  S.settingsSaving = true; renderContent();
+  let applied = 'ok', rev = S.settings.revision, warnings = [];
+  try {
+    for(const item of items){
+      const body = {profile:S.profile, revision:rev, agent:item.agent || null, key:item.key, remove:item.op === 'remove'};
+      if(item.op !== 'remove') body.raw = item.raw;
+      const res = await api('/api/settings/set', {method:'POST', body});
+      rev = res.revision != null ? res.revision : rev;
+      applied = res.applied || applied;
+      if(Array.isArray(res.warnings) && res.warnings.length) warnings.push(...res.warnings);
+    }
+    S.pendingSettings = {};
+    S.settings.revision = rev;
+    S.settingsSaving = false;
+    toast(`Saved ${items.length} change${items.length === 1 ? '' : 's'} · applied ${applied}`);
+    if(warnings.length) showBanner('warn', warnings.join(' '));
+    await loadBoard({quiet:true});
+    await loadSettings();
+  } catch(err) {
+    S.settingsSaving = false;
+    handleMutationError(err);
+    if(!S.modal) { await loadSettings({quiet:true}); renderContent(); }
+  }
+}
+function discardPendingSettings(){
+  S.pendingSettings = {};
+  renderContent();
+  toast('Discarded unsaved changes');
+}
 function openSettingEdit(key){
   const row = findSettingRow(key);
   if(!row) return;
@@ -6662,10 +6706,13 @@ function openSettingEdit(key){
 function findSettingRow(key){
   return (S.settings && Array.isArray(S.settings.rows)) ? S.settings.rows.find(row => row.key === key) : null;
 }
-async function settingCycle(key){
+function settingCycle(key){
   const row = findSettingRow(key);
   if(!row || !S.settings) return;
-  const current = row.own_set ? row.own : row.inherited;
+  const agent = S.settings.agent || '';
+  const pending = (S.pendingSettings || {})[pendingKey(agent, key)];
+  let current = row.own_set ? row.own : row.inherited;
+  if(pending){ current = pending.op === 'remove' ? row.inherited : pending.raw; }
   let raw;
   if(row.kind === 'bool'){
     const on = current === true || current === 'true';
@@ -6676,14 +6723,14 @@ async function settingCycle(key){
     const at = choices.indexOf(String(current == null ? '' : current));
     raw = choices[(at + 1) % choices.length];
   } else return;
-  try {
-    const res = await api('/api/settings/set', {method:'POST', body:{profile:S.profile, revision:S.settings.revision, agent:S.settings.agent || null, key, raw, remove:false}});
-    S.settings.revision = res.revision;
-    toast(`${row.key} saved · applied ${res.applied}`);
-    if(Array.isArray(res.warnings) && res.warnings.length) showBanner('warn', res.warnings.join(' '));
-    await loadBoard({quiet:true});
-    await loadSettings({quiet:true});
-  } catch(err) { handleMutationError(err); if(!S.modal) refreshAfterChange(); }
+  stageSetting(agent, key, {op:'set', raw:String(raw)});
+  renderContent();
+}
+async function settingRemove(key){
+  if(!S.settings) return;
+  const agent = S.settings.agent || '';
+  stageSetting(agent, key, {op:'remove'});
+  renderContent();
 }
 async function settingRemove(key){
   if(!S.settings) return;
@@ -6843,6 +6890,9 @@ document.addEventListener('click', e => {
   else if(act === 'settings-clear'){ S.settingsQuery = ''; renderContent(); }
   else if(act === 'settings-group'){ S.settingsGroup = el.dataset.group || ''; S.settingsQuery = ''; renderContent(); }
   else if(act === 'setting-cycle') settingCycle(el.dataset.key);
+  else if(act === 'setting-unstage'){ unstageSetting(S.settings && S.settings.agent || '', el.dataset.key || ''); renderContent(); }
+  else if(act === 'settings-save'){ savePendingSettings(); }
+  else if(act === 'settings-discard'){ discardPendingSettings(); }
   else if(act === 'setting-edit') openSettingEdit(el.dataset.key);
   else if(act === 'setting-remove') settingRemove(el.dataset.key);
   else if(act === 'setting-add') openModal({kind:'setting-add', agent:S.settings && S.settings.agent || '', error:'', busy:false});
