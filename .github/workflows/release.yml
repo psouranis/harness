@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Test
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: cargo test --locked --workspace
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin harn
+      - name: Package release artifacts
+        run: |
+          set -eu
+          target="${{ matrix.target }}"
+          name="harn-$target"
+          mkdir -p "dist/$name"
+          cp "target/$target/release/harn" "dist/$name/"
+          cp LICENSE-MIT LICENSE-APACHE README.md "dist/$name/"
+          cp -R profiles "dist/$name/"
+          tar -C "dist/$name" -czf "dist/$name.tar.gz" .
+          rm -rf "dist/$name"
+          if [ "$RUNNER_OS" = macOS ]; then
+            (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+          else
+            (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          fi
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: harn-${{ matrix.target }}
+          path: |
+            dist/harn-${{ matrix.target }}.tar.gz
+            dist/harn-${{ matrix.target }}.tar.gz.sha256
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate checksum manifest
+        run: |
+          set -eu
+          (cd dist && sha256sum harn-*.tar.gz | sort -k2 > SHA256SUMS)
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            dist/harn-*.tar.gz \
+            dist/harn-*.tar.gz.sha256 \
+            dist/SHA256SUMS

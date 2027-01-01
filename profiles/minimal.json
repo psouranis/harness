@@ -1,0 +1,118 @@
+{
+  "description": "Minimal: no plugin skills, no heavy own skills, no MCP, lean tools.",
+  "harness": "opencode",
+  "disabled": {
+    "agents": [],
+    "commands": [
+      "megacave"
+    ],
+    "skills": [
+      "built-in-browser",
+      "chrome-browser",
+      "computer-use",
+      "deep-research",
+      "docs",
+      "docx",
+      "google-workspace",
+      "import-memory",
+      "megacave",
+      "morning",
+      "pdf",
+      "pptx",
+      "xlsx"
+    ],
+    "plugins": [
+      "caveman",
+      "ponytail",
+      "superpowers"
+    ],
+    "mcps": [
+      "claude-mem"
+    ],
+    "tools": [
+      "generate_image"
+    ]
+  },
+  "permissions": [
+    {
+      "action": "browser",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "execute",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "glob",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "grep",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "opencode_list_mcp_resources",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "opencode_read_mcp_resource",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "question",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "question",
+      "resource": "git push *",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "skill",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "webfetch",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "websearch",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "subagent",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ]
+}
