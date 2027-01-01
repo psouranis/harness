@@ -5931,7 +5931,7 @@ function renderChanges(){
         `<span>${esc(x.action_label || x.action)}</span><span class="pill ${effCls(x.effect)}">${esc(x.effect || '')}</span>`,
         `<code>${esc(x.action || '')}</code> · <code>${esc(x.resource || '')}</code>`,
         '', 'Remove rule',
-        `data-rkind="policy" data-action="${esc(x.action || '')}" data-resource="${esc(x.resource || '')}"`, true
+        `data-rkind="policy" data-effect="${esc(x.effect || '')}" data-action="${esc(x.action || '')}" data-resource="${esc(x.resource || '')}"`, true
       )).join('')}
     </section>`});
   }
@@ -6026,14 +6026,25 @@ async function undoLastChange(){
   if(!u || S.changesBusy) return;
   S.lastUndo = null;
   try {
-    const cur = await api('/api/changes?profile=' + encodeURIComponent(S.profile));
-    await api('/api/settings/set', {method:'POST', body:{profile:S.profile, revision:cur.revision, agent:u.agent || null, key:u.key, raw:u.raw, remove:false}});
-    S.settings = null; S.changes = null;
+    if(u.kind === 'setting'){
+      const cur = await api('/api/changes?profile=' + encodeURIComponent(S.profile));
+      await api('/api/settings/set', {method:'POST', body:{profile:S.profile, revision:cur.revision, agent:u.agent || null, key:u.key, raw:u.raw, remove:false}});
+      S.settings = null; S.changes = null;
+      toast(`Restored ${u.key}`);
+      if(S.view === 'settings') await loadSettings(); else if(S.view === 'changes') await loadChanges();
+    } else if(u.kind === 'policy'){
+      const cur = await api('/api/permissions?profile=' + encodeURIComponent(S.profile));
+      const body = u.prev
+        ? {op:'set', profile:S.profile, revision:cur.revision, original:null, rule:{action:u.action, resource:u.resource, effect:u.prev}}
+        : {op:'delete', profile:S.profile, revision:cur.revision, rule:{action:u.action, resource:u.resource}};
+      await api('/api/permissions', {method:'POST', body});
+      S.perm = null; S.changes = null;
+      toast(`Restored rule ${u.action}`);
+      if(S.view === 'policies') await loadPermissions(); else if(S.view === 'changes') await loadChanges();
+    }
     S.banner = null; renderBanner();
-    toast(`Restored ${u.key} · applied`);
-    if(S.view === 'changes') await loadChanges(); else if(S.view === 'settings') await loadSettings();
     await loadBoard({quiet:true});
-  } catch(err) { handleMutationError(err); await refreshAfterChange(); }
+  } catch(err) { handleMutationError(err); if(!S.modal) await refreshAfterChange(); }
 }
 async function revertChange(el){
   if(!S.changes || S.changesBusy) return;
@@ -6042,6 +6053,7 @@ async function revertChange(el){
   const revision = S.changes.revision;
   const d = el.dataset;
   S.changesBusy = kind || 'busy';
+  S.lastUndo = null;
   renderContent();
   try {
     let res = {};
@@ -6059,6 +6071,7 @@ async function revertChange(el){
     } else if(kind === 'policy'){
       res = await api('/api/permissions', {method:'POST', body:{op:'delete', profile, revision, rule:{action:d.action, resource:d.resource}}});
       S.perm = null;
+      if(d.effect) S.lastUndo = {kind:'policy', profile, action:d.action, resource:d.resource, prev:d.effect};
       message = `Rule for ${d.action} ${d.resource} removed · applied ${res.applied || 'ok'}`;
     } else if(kind === 'keep'){
       res = await api('/api/usage/keep', {method:'POST', body:{profile, revision, skill:d.skill, keep:false}});
@@ -6087,6 +6100,7 @@ async function revertChange(el){
     if(Array.isArray(res.warnings) && res.warnings.length) showBanner('warn', res.warnings.join(' '));
     else if(S.banner && S.banner.kind === 'warn') S.banner = null;
     toast(message);
+    if(S.lastUndo) showBanner('warn', `Undo available: ${message}`);
     S.changesBusy = null;
     S.loadedAt.changes = 0;
     await Promise.all([loadChanges({quiet:true}), loadBoard({quiet:true})]);
@@ -6838,10 +6852,13 @@ async function cyclePermAction(action){
     const body = next === null
       ? {op:'delete', profile:S.profile, revision:S.perm.revision, rule:{action, resource:'*'}}
       : {op:'set', profile:S.profile, revision:S.perm.revision, original:null, rule:{action, resource:'*', effect:next}};
+    const prevOwn = row.own || null;
     const res = await api('/api/permissions', {method:'POST', body});
     applyPermResult(res);
     toast(`${action}: ${next === null ? 'inherits default' : next} · applied ${res.applied}`);
+    S.lastUndo = {kind:'policy', profile:S.profile, action, resource:'*', prev:prevOwn};
     if(Array.isArray(res.warnings) && res.warnings.length) showBanner('warn', res.warnings.join(' '));
+    else showBanner('warn', `Rule for ${action} updated. Undo available.`);
     await loadPermissions({quiet:true});
     await loadBoard({quiet:true});
   } catch(err) {
